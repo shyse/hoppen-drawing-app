@@ -1,4 +1,41 @@
+# --- Dependency directories ---
 node_modules/
+
+# --- Application Runtime Data ---
 data/
+
+# --- Environment variables ---
 .env
+.env.local
+.env.*.local
+!.env.example
+
+# --- Logs ---
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- OS generated files ---
 .DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+
+# --- IDE & Editor files ---
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+*.swp
+*.swo
+*~
+
+# --- Planning Documents ---
+docs/plans/
+plans/
