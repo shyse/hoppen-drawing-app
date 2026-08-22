@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>かぞくおえかき - リアルタイムお絵描き</title>
+  <!-- Google Fonts for friendly, high-readability Japanese UI -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Murecho:wght@500;700;900&family=Outfit:wght@600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <!-- Socket.io library served directly by the backend server -->
+  <script src="/socket.io/socket.io.js"></script>
+</head>
+<body>
+  <div id="app-container">
+    <!-- Top Menu: Large, easy-to-tap buttons for elders -->
+    <header id="menu-bar">
+      <!-- Colors Group -->
+      <div class="menu-group color-palette">
+        <button class="color-btn active" data-color="#2d3436" style="background-color: #2d3436;" title="くろ">
+          <span class="color-label">くろ</span>
+        </button>
+        <button class="color-btn" data-color="#d63031" style="background-color: #d63031;" title="あか">
+          <span class="color-label">あか</span>
+        </button>
+        <button class="color-btn" data-color="#0984e3" style="background-color: #0984e3;" title="あお">
+          <span class="color-label">あお</span>
+        </button>
+        <button class="color-btn" data-color="#20bf6b" style="background-color: #20bf6b;" title="みどり">
+          <span class="color-label">みどり</span>
+        </button>
+        <button class="color-btn" data-color="#f7b731" style="background-color: #f7b731;" title="きいろ">
+          <span class="color-label">きいろ</span>
+        </button>
+        <button class="color-btn eraser-btn" data-eraser="true" title="けしごむ">
+          <span class="emoji">🧼</span>
+          <span class="color-label">けしごむ</span>
+        </button>
+      </div>
+
+      <!-- Divider -->
+      <div class="menu-divider"></div>
+
+      <!-- Brush Sizes Group -->
+      <div class="menu-group size-palette">
+        <button class="size-btn" data-size="4" title="ほそい">
+          <div class="dot size-thin"></div>
+          <span class="size-label">ほそい</span>
+        </button>
+        <button class="size-btn active" data-size="12" title="ふつう">
+          <div class="dot size-medium"></div>
+          <span class="size-label">ふつう</span>
+        </button>
+        <button class="size-btn" data-size="28" title="ふとい">
+          <div class="dot size-thick"></div>
+          <span class="size-label">ふとい</span>
+        </button>
+      </div>
+
+      <!-- Divider -->
+      <div class="menu-divider"></div>
+
+      <!-- Utility Actions Group -->
+      <div class="menu-group action-palette">
+        <button id="undo-btn" class="action-btn" title="1つ戻る">
+          <span class="emoji">↩️</span>
+          <span class="action-label">もどる</span>
+        </button>
+        <button id="clear-btn" class="action-btn danger" title="ぜんぶ消す">
+          <span class="emoji">🗑️</span>
+          <span class="action-label">ぜんぶ消す</span>
+        </button>
+        <button id="share-btn" class="action-btn success" title="URLをコピーして家族に送る">
+          <span class="emoji">🔗</span>
+          <span class="action-label">かぞくをよぶ</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Canvas Area -->
+    <main id="canvas-container">
+      <canvas id="drawing-canvas"></canvas>
+      <!-- Peer pointer cursor containers for real-time visualization -->
+      <div id="peer-cursors"></div>
+    </main>
+
+    <!-- Status Banner (Elder friendly room name indicator) -->
+    <div id="room-status-indicator">
+      <span class="status-dot"></span>
+      <span id="room-display-name">つなぎちゅう...</span>
+    </div>
+
+    <!-- Copy Link Notification (Large Toast) -->
+    <div id="toast-notification" class="hidden">
+      <div class="toast-content">
+        <span class="toast-icon">✅</span>
+        <span class="toast-text">コピーしました！LINEやメールで送ってね。</span>
+      </div>
+    </div>
+
+    <!-- Elder-friendly, huge confirmation modal for clearing canvas -->
+    <div id="clear-confirm-modal" class="modal-overlay hidden">
+      <div class="modal-card">
+        <h2>🎨 本当にぜんぶ消しますか？</h2>
+        <p>消した絵はもとに戻せません。</p>
+        <div class="modal-actions">
+          <button id="confirm-clear-yes" class="modal-btn confirm-danger">はい、消します</button>
+          <button id="confirm-clear-no" class="modal-btn confirm-cancel">やめる</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

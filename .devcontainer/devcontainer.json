@@ -1,0 +1,36 @@
+{
+  "name": "Hoppen Dev Container",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-20-bullseye",
+  
+  // Install Docker-in-Docker to allow running docker-compose inside Codespaces
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "version": "latest",
+      "moby": true
+    }
+  },
+
+  // Forward the application port
+  "forwardPorts": [3000],
+  
+  // Configure container settings
+  "portsAttributes": {
+    "3000": {
+      "label": "Hoppen（ほっぺん）",
+      "onAutoForward": "openBrowser"
+    }
+  },
+
+  // Set default settings
+  "customizations": {
+    "vscode": {
+      "settings": {},
+      "extensions": [
+        "dbaeumer.vscode-eslint"
+      ]
+    }
+  },
+
+  // Setup permission for docker socket inside container
+  "remoteUser": "node"
+}
