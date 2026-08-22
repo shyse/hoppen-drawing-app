@@ -10,6 +10,7 @@ const roomDisplayName = document.getElementById('room-display-name');
 const roomStatusIndicator = document.getElementById('room-status-indicator');
 const toastNotification = document.getElementById('toast-notification');
 const peerCursorsContainer = document.getElementById('peer-cursors');
+const handToolBtn = document.getElementById('hand-tool-btn');
 
 // Zoom & Pan DOM Elements
 const zoomInBtn = document.getElementById('zoom-in-btn');
@@ -47,6 +48,7 @@ const MAX_SCALE = 4.0;
 let isInitialFitDone = false;
 
 // Drawing State (すべてワールド座標で管理)
+let currentTool = 'pen'; // 'pen' | 'eraser' | 'hand'
 let currentColor = '#2d3436';
 let currentSize = 12;
 let isEraserMode = false;
@@ -54,6 +56,16 @@ let isDrawing = false;
 let lastWorldX = 0;
 let lastWorldY = 0;
 let currentStrokePoints = [];
+
+function updateCanvasCursor() {
+  if (isMousePanning) {
+    canvas.style.cursor = 'grabbing';
+  } else if (currentTool === 'hand' || isSpacePressed) {
+    canvas.style.cursor = 'grab';
+  } else {
+    canvas.style.cursor = 'crosshair';
+  }
+}
 
 // Persistent Vector Strokes (完全追記型・線の消失ゼロ)
 let localHistory = []; // 全ストローク配列
@@ -459,12 +471,21 @@ function startDrawing(e) {
     stopDrawing();
   }
 
-  // Spaceキー押下中または中ボタン押下時はマウスパン開始
-  if (isSpacePressed || (e.pointerType === 'mouse' && e.button === 1)) {
+  // Spaceキー押下中、中ボタン/右ボタン押下、または手のひら（いどう）モード時はパン開始
+  const isPanTrigger = isSpacePressed || 
+                       currentTool === 'hand' || 
+                       (e.pointerType === 'mouse' && (e.button === 1 || e.button === 2));
+
+  if (isPanTrigger) {
     isMousePanning = true;
     lastMouseScreenX = screenPos.x;
     lastMouseScreenY = screenPos.y;
-    canvas.style.cursor = 'grabbing';
+    updateCanvasCursor();
+    if (canvas.setPointerCapture) {
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch (err) {}
+    }
     return;
   }
 
@@ -586,9 +607,9 @@ function stopDrawing(e) {
     }
   }
 
-  if (isMousePanning && (e.pointerType === 'mouse' || activePointers.size === 0)) {
+  if (isMousePanning) {
     isMousePanning = false;
-    canvas.style.cursor = isSpacePressed ? 'grab' : 'crosshair';
+    updateCanvasCursor();
   }
 
   if (activePointers.size < 2) {
@@ -623,29 +644,67 @@ function handlePointerCancel(e) {
   stopDrawing(e);
 }
 
-// Mouse Wheel for Zooming
+// Mouse Wheel for Trackpad Panning & Zooming
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   const screenPos = getPointerScreenPos(e);
-  const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
-  setZoom(scale * zoomFactor, screenPos.x, screenPos.y);
+
+  if (e.ctrlKey || e.metaKey) {
+    // Zoom: Mac trackpad pinch-to-zoom or Ctrl/Cmd + Wheel
+    const zoomFactor = Math.exp(-e.deltaY * 0.01);
+    setZoom(scale * zoomFactor, screenPos.x, screenPos.y);
+  } else {
+    // Pan: Two-finger trackpad scroll or Shift+wheel / mouse wheel scroll
+    let dx = e.deltaX;
+    let dy = e.deltaY;
+
+    if (e.deltaMode === 1) { // LINE mode (Firefox or Windows mice)
+      dx *= 24;
+      dy *= 24;
+    } else if (e.deltaMode === 2) { // PAGE mode
+      dx *= 300;
+      dy *= 300;
+    }
+
+    // Shift + wheel without horizontal scroll delta -> scroll horizontally
+    if (e.shiftKey && dx === 0) {
+      dx = dy;
+      dy = 0;
+    }
+
+    panX -= dx;
+    panY -= dy;
+    scheduleRender();
+    updateAllPeerCursors();
+  }
 }, { passive: false });
+
+// Prevent context menu on canvas for right-click pan support
+canvas.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+});
 
 // Keyboard shortcuts for Space pan
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' && !isSpacePressed && e.target.tagName !== 'INPUT') {
     isSpacePressed = true;
-    canvas.style.cursor = 'grab';
+    updateCanvasCursor();
   }
 });
 
 window.addEventListener('keyup', (e) => {
   if (e.code === 'Space') {
     isSpacePressed = false;
-    if (!isMousePanning) {
-      canvas.style.cursor = 'crosshair';
-    }
+    updateCanvasCursor();
   }
+});
+
+window.addEventListener('blur', () => {
+  isSpacePressed = false;
+  if (isMousePanning) {
+    isMousePanning = false;
+  }
+  updateCanvasCursor();
 });
 
 canvas.addEventListener('pointerdown', startDrawing);
@@ -755,23 +814,37 @@ function updateUndoButtonState() {
   }
 }
 
-// 1. Color Selector
+// 1. Color / Tool Selector (Pen, Eraser, Hand)
 colorButtons.forEach(btn => {
   btn.addEventListener('click', () => {
     colorButtons.forEach(b => b.classList.remove('active'));
+    if (handToolBtn) handToolBtn.classList.remove('active');
     
     const isEraser = btn.getAttribute('data-eraser') === 'true';
     if (isEraser) {
+      currentTool = 'eraser';
       isEraserMode = true;
       btn.classList.add('active');
     } else {
+      currentTool = 'pen';
       isEraserMode = false;
       currentColor = btn.getAttribute('data-color');
       btn.classList.add('active');
     }
+    updateCanvasCursor();
     vibrate(20);
   });
 });
+
+if (handToolBtn) {
+  handToolBtn.addEventListener('click', () => {
+    colorButtons.forEach(b => b.classList.remove('active'));
+    handToolBtn.classList.add('active');
+    currentTool = 'hand';
+    updateCanvasCursor();
+    vibrate(20);
+  });
+}
 
 // 2. Brush Size Selector
 sizeButtons.forEach(btn => {

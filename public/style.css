@@ -94,12 +94,12 @@ html, body {
   transform: scale(0.92);
 }
 
-/* Eraser Button specific */
-.eraser-btn {
+/* Eraser & Hand Tool Button specific */
+.eraser-btn, .hand-btn {
   background-color: #f1f2f6;
   border-color: #ced6e0;
 }
-.eraser-btn .emoji {
+.eraser-btn .emoji, .hand-btn .emoji {
   font-size: 17px;
 }
 
