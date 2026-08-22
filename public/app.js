@@ -358,7 +358,9 @@ function resetMergeTimer() {
   }
 }
 
-// --- Pointer Events ---
+// --- Pointer & Multi-touch Management ---
+const activePointers = new Map();
+let drawingPointerId = null;
 
 function getPointerPos(e) {
   const rect = canvas.getBoundingClientRect();
@@ -368,13 +370,36 @@ function getPointerPos(e) {
   };
 }
 
+function cancelDrawingStroke() {
+  if (!isDrawing) return;
+  isDrawing = false;
+  drawingPointerId = null;
+  currentStrokePoints = [];
+  // Redraw to remove any temporary line segment drawn before second finger touch
+  redrawAllStrokes(localHistory);
+}
+
 function startDrawing(e) {
+  // Only handle primary button (left click) or touch/pen
+  if (e.pointerType === 'mouse' && e.button !== 0) {
+    return;
+  }
+
+  const pos = getPointerPos(e);
+  activePointers.set(e.pointerId, pos);
+
+  // If already 2 or more touches, do not start drawing (multi-touch gesture)
+  if (activePointers.size > 1) {
+    cancelDrawingStroke();
+    return;
+  }
+
   if (mergeTimer) {
     clearTimeout(mergeTimer);
   }
 
   isDrawing = true;
-  const pos = getPointerPos(e);
+  drawingPointerId = e.pointerId;
   lastX = pos.x;
   lastY = pos.y;
   
@@ -384,15 +409,27 @@ function startDrawing(e) {
 
 function draw(e) {
   const pos = getPointerPos(e);
+  if (activePointers.has(e.pointerId)) {
+    activePointers.set(e.pointerId, pos);
+  }
+
+  // Multi-touch guard: if multiple fingers are active, cancel any drawing immediately
+  if (activePointers.size > 1) {
+    if (isDrawing) {
+      cancelDrawingStroke();
+    }
+    return;
+  }
+
   sendEvent('cursor-move', { x: pos.x, y: pos.y });
 
-  if (!isDrawing) return;
+  // Only allow the designated drawing pointer
+  if (!isDrawing || e.pointerId !== drawingPointerId) return;
 
   const x = pos.x;
   const y = pos.y;
   
-  // PERFORMANCE FIX: Distance filter (throttling)
-  // Skip coordinates if distance is too small (less than 3px) to reduce bloated network messages.
+  // Distance filter (throttling) to skip minor jitter and bloated messages
   const dist = Math.hypot(x - lastX, y - lastY);
   if (dist < 3) return;
 
@@ -413,9 +450,16 @@ function draw(e) {
   lastY = y;
 }
 
-function stopDrawing() {
+function stopDrawing(e) {
+  if (e && e.pointerId) {
+    activePointers.delete(e.pointerId);
+  }
+
   if (!isDrawing) return;
+  if (e && e.pointerId !== drawingPointerId) return;
+
   isDrawing = false;
+  drawingPointerId = null;
   
   // Make sure we have at least one point
   if (currentStrokePoints.length > 0) {
@@ -436,13 +480,24 @@ function stopDrawing() {
   resetMergeTimer();
 }
 
+function handlePointerCancel(e) {
+  if (e && e.pointerId) {
+    activePointers.delete(e.pointerId);
+  }
+  if (isDrawing && e && e.pointerId === drawingPointerId) {
+    cancelDrawingStroke();
+  }
+}
+
 canvas.addEventListener('pointerdown', startDrawing);
 canvas.addEventListener('pointermove', draw);
 canvas.addEventListener('pointerup', stopDrawing);
-canvas.addEventListener('pointercancel', stopDrawing);
-canvas.addEventListener('pointerleave', () => {
-  stopDrawing();
-  sendEvent('cursor-move', { x: -9999, y: -9999 });
+canvas.addEventListener('pointercancel', handlePointerCancel);
+canvas.addEventListener('pointerleave', (e) => {
+  if (e.pointerType === 'mouse') {
+    stopDrawing(e);
+    sendEvent('cursor-move', { x: -9999, y: -9999 });
+  }
 });
 
 canvas.addEventListener('touchstart', (e) => {
