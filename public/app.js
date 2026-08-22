@@ -24,7 +24,6 @@ const confirmClearYes = document.getElementById('confirm-clear-yes');
 const confirmClearNo = document.getElementById('confirm-clear-no');
 
 // --- World Canvas Constants & Setup ---
-// 端末の画面サイズに関わらず描画データの一貫性を保つ固定ワールド座標系
 const WORLD_WIDTH = 3000;
 const WORLD_HEIGHT = 2000;
 
@@ -56,21 +55,14 @@ let lastWorldX = 0;
 let lastWorldY = 0;
 let currentStrokePoints = [];
 
-// --- Hybrid Sync State ---
-let localHistory = []; // Cached DIFF strokes only (not yet merged into background image)
-let hasBgImage = false;
-let bgImageUrl = null;
-let bgImageObj = null;
+// Persistent Vector Strokes (完全追記型・線の消失ゼロ)
+let localHistory = []; // 全ストローク配列
 
-// Automerge trigger thresholds
-const MERGE_DELAY_MS = 5000;  // 5 seconds of silence
-const MAX_DIFF_STROKES = 30;  // Force merge if 30 unmerged lines accumulate
-let mergeTimer = null;
-
-// Peer Cursors state (ワールド座標を保持: { [userId]: { el, wx, wy } })
+// Peer Cursors state
 const peerCursors = {};
+const CURSOR_INACTIVE_TIMEOUT_MS = 2500;
 
-// Space key and Middle click panning state
+// Mouse Panning & Gesture State
 let isSpacePressed = false;
 let isMousePanning = false;
 let lastMouseScreenX = 0;
@@ -106,210 +98,114 @@ function getOrGenerateRoom() {
 const roomId = getOrGenerateRoom();
 roomDisplayName.textContent = `へや名: ${roomId}`;
 
-// --- Communication Layer (Hybrid: Socket.io & BroadcastChannel) ---
+// --- Communication Layer (Pure Reliable Socket.io) ---
 let socket = null;
-let broadcastChannel = null;
-let isMockMode = false;
-
 const clientId = Math.random().toString(36).substring(2, 15);
 
 function initCommunication() {
-  const isLocalFile = window.location.protocol === 'file:';
-  
-  if (isLocalFile || typeof io === 'undefined') {
-    enableMockMode("ローカル環境 (サーバーなし)");
-  } else {
-    try {
-      socket = io({
-        reconnectionAttempts: 3,
-        timeout: 5000
-      });
-
-      socket.on('connect', () => {
-        console.log('Connected to server');
-        isMockMode = false;
-        roomStatusIndicator.className = '';
-        const statusDot = roomStatusIndicator.querySelector('.status-dot');
-        if (statusDot) statusDot.style.backgroundColor = '';
-        roomDisplayName.textContent = `へや名: ${roomId}`;
-        socket.emit('join-room', roomId);
-      });
-
-      socket.on('connect_error', (err) => {
-        console.warn('Socket connection error, falling back to Local Mock Mode:', err.message);
-        if (!isMockMode) {
-          enableMockMode("接続エラー (自動フォールバック)");
-        }
-      });
-
-      // WebSocket Receivers (すべてワールド座標基準)
-      socket.on('history', (data) => {
-        loadAndDrawBgImage(data.imageUrl, () => {
-          localHistory = data.diffStrokes;
-          redrawAllStrokes(localHistory);
-          updateUndoButtonState();
-        });
-      });
-
-      socket.on('draw-step', (data) => {
-        drawSegmentToWorld(data.x0, data.y0, data.x1, data.y1, data.color, data.size, data.isEraser);
-        renderViewport();
-      });
-
-      socket.on('draw-stroke', (stroke) => {
-        localHistory.push(stroke);
-        updateUndoButtonState();
-      });
-
-      socket.on('canvas-merged', (data) => {
-        console.log('Server confirmed canvas merge.');
-        loadAndDrawBgImage(data.imageUrl, () => {
-          localHistory = [];
-          redrawAllStrokes(localHistory);
-          updateUndoButtonState();
-        });
-      });
-
-      socket.on('clear-canvas', () => {
-        localHistory = [];
-        hasBgImage = false;
-        bgImageUrl = null;
-        bgImageObj = null;
-        worldCtx.fillStyle = '#ffffff';
-        worldCtx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-        renderViewport();
-        updateUndoButtonState();
-      });
-
-      socket.on('cursor-move', (data) => {
-        handlePeerCursorMove(data.userId, data.x, data.y);
-      });
-
-      socket.on('cursor-remove', (data) => {
-        removeCursor(data.userId);
-      });
-
-    } catch (e) {
-      console.error('Failed to init Socket.io, enabling mock mode:', e);
-      enableMockMode("初期化エラー");
-    }
-  }
-}
-
-function enableMockMode(reason) {
-  isMockMode = true;
-  console.log(`[Mock Mode Enabled] Reason: ${reason}`);
-  
-  roomStatusIndicator.className = 'connecting';
-  roomDisplayName.textContent = `へや名: ${roomId} (ローカルテスト中)`;
-  const statusDot = roomStatusIndicator.querySelector('.status-dot');
-  if (statusDot) {
-    statusDot.style.backgroundColor = '#f1c40f';
-  }
-
-  const channelName = `hoppen-room-${roomId}`;
-  broadcastChannel = new BroadcastChannel(channelName);
-
-  sendEvent('join-room', { requesterId: clientId });
-
-  broadcastChannel.onmessage = (e) => {
-    const { senderId, event, data } = e.data;
-    if (senderId === clientId) return;
-
-    switch (event) {
-      case 'join-room':
-        sendEvent('history', {
-          targetId: data.requesterId,
-          hasImage: hasBgImage,
-          imageUrl: bgImageUrl,
-          diffStrokes: localHistory
-        });
-        break;
-        
-      case 'history':
-        if (data.targetId === clientId) {
-          loadAndDrawBgImage(data.imageUrl, () => {
-            localHistory = data.diffStrokes;
-            redrawAllStrokes(localHistory);
-            updateUndoButtonState();
-          });
-        }
-        break;
-
-      case 'draw-step':
-        drawSegmentToWorld(data.x0, data.y0, data.x1, data.y1, data.color, data.size, data.isEraser);
-        renderViewport();
-        break;
-
-      case 'draw-stroke':
-        localHistory.push(data);
-        updateUndoButtonState();
-        break;
-
-      case 'merge-canvas':
-        loadAndDrawBgImage(data.imageData, () => {
-          localHistory = [];
-          redrawAllStrokes(localHistory);
-          updateUndoButtonState();
-        });
-        break;
-
-      case 'clear-canvas':
-        localHistory = [];
-        hasBgImage = false;
-        bgImageUrl = null;
-        bgImageObj = null;
-        worldCtx.fillStyle = '#ffffff';
-        worldCtx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-        renderViewport();
-        updateUndoButtonState();
-        break;
-
-      case 'undo-stroke':
-        if (localHistory.length > 0) {
-          localHistory.pop();
-          redrawAllStrokes(localHistory);
-          updateUndoButtonState();
-        }
-        break;
-
-      case 'cursor-move':
-        handlePeerCursorMove(senderId, data.x, data.y);
-        break;
-    }
-  };
-}
-
-// Unified Event Sender
-function sendEvent(event, data) {
-  if (isMockMode && broadcastChannel) {
-    broadcastChannel.postMessage({
-      senderId: clientId,
-      event: event,
-      data: data
+  try {
+    socket = io({
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 500,
+      reconnectionDelayMax: 2000,
+      timeout: 10000
     });
-  } else if (socket && socket.connected) {
+
+    socket.on('connect', () => {
+      console.log('Connected to server, joining room:', roomId);
+      roomStatusIndicator.className = '';
+      const statusDot = roomStatusIndicator.querySelector('.status-dot');
+      if (statusDot) statusDot.style.backgroundColor = '#20bf6b';
+      roomDisplayName.textContent = `へや名: ${roomId}`;
+      socket.emit('join-room', roomId);
+    });
+
+    socket.on('disconnect', (reason) => {
+      console.warn('Socket disconnected:', reason);
+      roomStatusIndicator.className = 'connecting';
+      const statusDot = roomStatusIndicator.querySelector('.status-dot');
+      if (statusDot) statusDot.style.backgroundColor = '#f1c40f';
+      roomDisplayName.textContent = `へや名: ${roomId} (さいせつぞくちゅう...)`;
+    });
+
+    socket.on('connect_error', (err) => {
+      console.warn('Socket connection error:', err.message);
+      roomStatusIndicator.className = 'connecting';
+      const statusDot = roomStatusIndicator.querySelector('.status-dot');
+      if (statusDot) statusDot.style.backgroundColor = '#e74c3c';
+      roomDisplayName.textContent = `へや名: ${roomId} (つなぎなおしています...)`;
+    });
+
+    // WebSocket Receivers (すべてワールド座標基準の完全ベクター同期)
+    socket.on('history', (data) => {
+      const serverStrokes = data.strokes || [];
+      
+      if (localHistory.length === 0) {
+        localHistory = serverStrokes;
+      } else {
+        const mergedMap = new Map();
+        serverStrokes.forEach(s => mergedMap.set(s.id, s));
+        localHistory.forEach(s => {
+          if (!mergedMap.has(s.id)) {
+            mergedMap.set(s.id, s);
+          }
+        });
+        localHistory = Array.from(mergedMap.values());
+      }
+
+      redrawAllStrokes(localHistory);
+      updateUndoButtonState();
+    });
+
+    // リアルタイム描画ステップ（増分描画で超高速）
+    socket.on('draw-step', (data) => {
+      drawSegmentToWorld(data.x0, data.y0, data.x1, data.y1, data.color, data.size, data.isEraser);
+      scheduleRender();
+    });
+
+    // ストローク確定通知（配列に追加するのみで、画面の再描画・クリアはしない）
+    socket.on('draw-stroke', (stroke) => {
+      if (!localHistory.some(s => s.id === stroke.id)) {
+        localHistory.push(stroke);
+        drawFullStrokeToWorld(stroke);
+        scheduleRender();
+        updateUndoButtonState();
+      }
+    });
+
+    socket.on('undo-stroke', (data) => {
+      localHistory = data.strokes || [];
+      redrawAllStrokes(localHistory);
+      updateUndoButtonState();
+    });
+
+    socket.on('clear-canvas', () => {
+      localHistory = [];
+      worldCtx.fillStyle = '#ffffff';
+      worldCtx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+      scheduleRender();
+      updateUndoButtonState();
+    });
+
+    socket.on('cursor-move', (data) => {
+      handlePeerCursorMove(data.userId, data.x, data.y);
+    });
+
+    socket.on('cursor-remove', (data) => {
+      removeCursor(data.userId);
+    });
+
+  } catch (e) {
+    console.error('Failed to init Socket.io:', e);
+  }
+}
+
+// Unified Event Sender (Always sends through Socket.io without drops)
+function sendEvent(event, data) {
+  if (socket) {
     socket.emit(event, data);
   }
-}
-
-// --- Background Image Loader ---
-function loadAndDrawBgImage(url, callback) {
-  if (!url) {
-    hasBgImage = false;
-    bgImageUrl = null;
-    bgImageObj = null;
-    if (callback) callback();
-    return;
-  }
-
-  hasBgImage = true;
-  bgImageUrl = url;
-  bgImageObj = new Image();
-  bgImageObj.onload = () => {
-    if (callback) callback();
-  };
-  bgImageObj.src = url;
 }
 
 // --- 座標変換システム (Screen ⇄ World) ---
@@ -341,7 +237,6 @@ function setZoom(newScale, centerScreenX, centerScreenY) {
   const cx = centerScreenX !== undefined ? centerScreenX : canvas.width / 2;
   const cy = centerScreenY !== undefined ? centerScreenY : canvas.height / 2;
 
-  // ズーム中心を保つように pan を補正
   panX = cx - (cx - panX) * (targetScale / scale);
   panY = cy - (cy - panY) * (targetScale / scale);
   scale = targetScale;
@@ -352,7 +247,7 @@ function setZoom(newScale, centerScreenX, centerScreenY) {
 }
 
 function fitCanvasToScreen() {
-  const padding = 30;
+  const padding = 20;
   const availW = Math.max(canvas.width - padding * 2, 100);
   const availH = Math.max(canvas.height - padding * 2, 100);
 
@@ -396,34 +291,80 @@ function resizeCanvas() {
 }
 
 window.addEventListener('resize', resizeCanvas);
+
+if (window.ResizeObserver && canvas.parentElement) {
+  const resizeObserver = new ResizeObserver(() => {
+    resizeCanvas();
+  });
+  resizeObserver.observe(canvas.parentElement);
+}
+
 setTimeout(resizeCanvas, 50);
 
 function generateId() {
-  return Math.random().toString(36).substring(2, 9);
+  return Math.random().toString(36).substring(2, 9) + Date.now().toString(36);
 }
 
-// ワールドCanvas上に描画する
+// ワールドCanvas上にセグメントまたは点を描画する
 function drawSegmentToWorld(x0, y0, x1, y1, color, size, isEraser) {
   worldCtx.save();
   worldCtx.beginPath();
-  worldCtx.moveTo(x0, y0);
-  worldCtx.lineTo(x1, y1);
-  worldCtx.strokeStyle = color;
-  worldCtx.lineWidth = size;
-  worldCtx.lineCap = 'round';
-  worldCtx.lineJoin = 'round';
   
-  if (isEraser) {
-    worldCtx.globalCompositeOperation = 'destination-out';
+  if (x0 === x1 && y0 === y1) {
+    // タップや極小ストローク（点）の完全描画
+    worldCtx.arc(x0, y0, Math.max(size / 2, 1), 0, Math.PI * 2);
+    worldCtx.fillStyle = color;
+    if (isEraser) {
+      worldCtx.globalCompositeOperation = 'destination-out';
+    } else {
+      worldCtx.globalCompositeOperation = 'source-over';
+    }
+    worldCtx.fill();
   } else {
-    worldCtx.globalCompositeOperation = 'source-over';
+    worldCtx.moveTo(x0, y0);
+    worldCtx.lineTo(x1, y1);
+    worldCtx.strokeStyle = color;
+    worldCtx.lineWidth = size;
+    worldCtx.lineCap = 'round';
+    worldCtx.lineJoin = 'round';
+    if (isEraser) {
+      worldCtx.globalCompositeOperation = 'destination-out';
+    } else {
+      worldCtx.globalCompositeOperation = 'source-over';
+    }
+    worldCtx.stroke();
   }
   
-  worldCtx.stroke();
   worldCtx.restore();
 }
 
+// ストローク全体をワールドCanvasに増分描画
+function drawFullStrokeToWorld(stroke) {
+  const points = stroke.points;
+  if (!points || points.length === 0) return;
+
+  if (points.length === 1) {
+    drawSegmentToWorld(points[0].x, points[0].y, points[0].x, points[0].y, stroke.color, stroke.size, stroke.isEraser);
+  } else {
+    for (let i = 1; i < points.length; i++) {
+      drawSegmentToWorld(points[i-1].x, points[i-1].y, points[i].x, points[i].y, stroke.color, stroke.size, stroke.isEraser);
+    }
+  }
+}
+
 // メインCanvas上に現在のViewport（pan/zoom）をレンダリングする
+let isRenderScheduled = false;
+
+function scheduleRender() {
+  if (!isRenderScheduled) {
+    isRenderScheduled = true;
+    requestAnimationFrame(() => {
+      renderViewport();
+      isRenderScheduled = false;
+    });
+  }
+}
+
 function renderViewport() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
@@ -452,65 +393,19 @@ function renderViewport() {
   ctx.restore();
 }
 
+// 全ストロークの再構築（Undoや初期ロード時のみ実行）
 function redrawAllStrokes(strokes) {
   worldCtx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
   worldCtx.fillStyle = '#ffffff';
   worldCtx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
   
-  if (hasBgImage && bgImageObj) {
-    worldCtx.drawImage(bgImageObj, 0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-  }
-  
-  strokes.forEach(stroke => {
-    const points = stroke.points;
-    if (!points || points.length === 0) return;
-    
-    if (points.length === 1) {
-      drawSegmentToWorld(points[0].x, points[0].y, points[0].x, points[0].y, stroke.color, stroke.size, stroke.isEraser);
-    } else {
-      for (let i = 1; i < points.length; i++) {
-        drawSegmentToWorld(points[i-1].x, points[i-1].y, points[i].x, points[i].y, stroke.color, stroke.size, stroke.isEraser);
-      }
-    }
-  });
-
-  renderViewport();
-}
-
-// --- Automerge Logic ---
-
-function triggerCanvasMerge() {
-  if (isDrawing) return; // 描画中はマージしない
-  
-  console.log("Triggering canvas merge from world canvas...");
-  
-  // 常に高解像度のワールドCanvasから画像出力を行う（表示倍率・画面サイズ非依存）
-  const dataUrl = worldCanvas.toDataURL('image/png');
-  
-  if (isMockMode) {
-    loadAndDrawBgImage(dataUrl, () => {
-      localHistory = [];
-      redrawAllStrokes(localHistory);
-      updateUndoButtonState();
+  if (strokes && strokes.length > 0) {
+    strokes.forEach(stroke => {
+      drawFullStrokeToWorld(stroke);
     });
-    sendEvent('merge-canvas', { imageData: dataUrl });
-  } else {
-    sendEvent('merge-canvas', dataUrl);
-  }
-}
-
-function resetMergeTimer() {
-  if (mergeTimer) {
-    clearTimeout(mergeTimer);
   }
 
-  if (localHistory.length > 0) {
-    if (localHistory.length >= MAX_DIFF_STROKES) {
-      triggerCanvasMerge();
-    } else {
-      mergeTimer = setTimeout(triggerCanvasMerge, MERGE_DELAY_MS);
-    }
-  }
+  scheduleRender();
 }
 
 // --- Pointer & Gesture Event Handling ---
@@ -532,6 +427,11 @@ function cancelDrawingStroke() {
 }
 
 function startDrawing(e) {
+  // 前のストロークがまだ開いていれば、直ちに確定保存（高速連続描画での上書き消失を完全防止）
+  if (isDrawing) {
+    stopDrawing();
+  }
+
   const screenPos = getPointerScreenPos(e);
   activePointers.set(e.pointerId, { x: screenPos.x, y: screenPos.y });
 
@@ -568,20 +468,33 @@ function startDrawing(e) {
     return;
   }
 
-  if (mergeTimer) {
-    clearTimeout(mergeTimer);
-  }
-
   // 1本指またはマウス左クリックでの通常描画開始
   const wPos = screenToWorld(screenPos.x, screenPos.y);
   isDrawing = true;
   drawingPointerId = e.pointerId;
-  lastWorldX = wPos.x;
-  lastWorldY = wPos.y;
+  lastWorldX = Math.round(wPos.x);
+  lastWorldY = Math.round(wPos.y);
+  
+  if (canvas.setPointerCapture) {
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch (err) {}
+  }
   
   currentStrokePoints = [{ x: lastWorldX, y: lastWorldY }];
   drawSegmentToWorld(lastWorldX, lastWorldY, lastWorldX, lastWorldY, currentColor, currentSize, isEraserMode);
-  renderViewport();
+  scheduleRender();
+
+  // 開始点（点・タップ）も即座にリアルタイム送信して相手画面に即時表示
+  sendEvent('draw-step', {
+    x0: lastWorldX,
+    y0: lastWorldY,
+    x1: lastWorldX,
+    y1: lastWorldY,
+    color: currentColor,
+    size: currentSize,
+    isEraser: isEraserMode
+  });
 }
 
 function draw(e) {
@@ -598,7 +511,7 @@ function draw(e) {
     panY += dy;
     lastMouseScreenX = screenPos.x;
     lastMouseScreenY = screenPos.y;
-    renderViewport();
+    scheduleRender();
     updateAllPeerCursors();
     return;
   }
@@ -618,18 +531,16 @@ function draw(e) {
       const zoomRatio = currentDist / touchPinchStartDist;
       const targetScale = Math.min(Math.max(touchPinchStartScale * zoomRatio, MIN_SCALE), MAX_SCALE);
 
-      // ピンチ中心点をもとに拡大縮小
       panX = touchPinchCenter.x - (touchPinchCenter.x - panX) * (targetScale / scale);
       panY = touchPinchCenter.y - (touchPinchCenter.y - panY) * (targetScale / scale);
       scale = targetScale;
 
-      // 2本指の中心移動（パン）を加算
       panX += (currentCenter.x - touchPinchCenter.x);
       panY += (currentCenter.y - touchPinchCenter.y);
       touchPinchCenter = currentCenter;
 
       updateZoomBadge();
-      renderViewport();
+      scheduleRender();
       updateAllPeerCursors();
     }
     return;
@@ -641,20 +552,20 @@ function draw(e) {
   }
 
   const wPos = screenToWorld(screenPos.x, screenPos.y);
-  sendEvent('cursor-move', { x: wPos.x, y: wPos.y });
+  const wx = Math.round(wPos.x);
+  const wy = Math.round(wPos.y);
+
+  sendEvent('cursor-move', { x: wx, y: wy });
 
   // 単一ポインタでの通常描画
-  if (!isDrawing || e.pointerId !== drawingPointerId) return;
-
-  const wx = wPos.x;
-  const wy = wPos.y;
+  if (!isDrawing || (drawingPointerId && e.pointerId !== drawingPointerId)) return;
   
-  // 距離フィルター（微小な揺れや不要メッセージを削減）
+  // 距離判定（微小な揺れを除去）
   const dist = Math.hypot(wx - lastWorldX, wy - lastWorldY);
-  if (dist < 2) return;
+  if (dist < 1) return;
 
   drawSegmentToWorld(lastWorldX, lastWorldY, wx, wy, currentColor, currentSize, isEraserMode);
-  renderViewport();
+  scheduleRender();
   
   sendEvent('draw-step', {
     x0: lastWorldX,
@@ -674,6 +585,11 @@ function draw(e) {
 function stopDrawing(e) {
   if (e && e.pointerId) {
     activePointers.delete(e.pointerId);
+    if (canvas.releasePointerCapture) {
+      try {
+        canvas.releasePointerCapture(e.pointerId);
+      } catch (err) {}
+    }
   }
 
   if (isMousePanning && (e.pointerType === 'mouse' || activePointers.size === 0)) {
@@ -687,7 +603,6 @@ function stopDrawing(e) {
   }
 
   if (!isDrawing) return;
-  if (e && e.pointerId !== drawingPointerId) return;
 
   isDrawing = false;
   drawingPointerId = null;
@@ -695,7 +610,7 @@ function stopDrawing(e) {
   if (currentStrokePoints.length > 0) {
     const newStroke = {
       id: generateId(),
-      points: currentStrokePoints,
+      points: [...currentStrokePoints],
       color: currentColor,
       size: currentSize,
       isEraser: isEraserMode
@@ -707,27 +622,17 @@ function stopDrawing(e) {
   currentStrokePoints = [];
 
   updateUndoButtonState();
-  resetMergeTimer();
 }
 
 function handlePointerCancel(e) {
-  if (e && e.pointerId) {
-    activePointers.delete(e.pointerId);
-  }
-  if (isDrawing && e && e.pointerId === drawingPointerId) {
-    cancelDrawingStroke();
-  }
-  if (activePointers.size < 2) {
-    isTouchPinching = false;
-  }
+  // pointercancel が起きても描いた線を破棄せず安全に確定する
+  stopDrawing(e);
 }
 
 // Mouse Wheel for Zooming
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   const screenPos = getPointerScreenPos(e);
-  
-  // Trackpad pinch またはマウスホイールによるズーム
   const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
   setZoom(scale * zoomFactor, screenPos.x, screenPos.y);
 }, { passive: false });
@@ -773,10 +678,10 @@ canvas.addEventListener('touchmove', (e) => {
 }, { passive: false });
 
 
-// --- Peer Cursor Renderers (World 座標追従) ---
+// --- Peer Cursor Renderers (World 座標追従 & 自動クリーンアップ) ---
 
 function handlePeerCursorMove(userId, worldX, worldY) {
-  if (worldX < 0 || worldY < 0) {
+  if (worldX < 0 || worldY < 0 || !userId) {
     removeCursor(userId);
     return;
   }
@@ -790,7 +695,7 @@ function handlePeerCursorMove(userId, worldX, worldY) {
       <span class="peer-cursor-label">かぞく</span>
     `;
     peerCursorsContainer.appendChild(cursorEl);
-    peer = { el: cursorEl, wx: worldX, wy: worldY };
+    peer = { el: cursorEl, wx: worldX, wy: worldY, timer: null };
     peerCursors[userId] = peer;
   }
   
@@ -800,6 +705,13 @@ function handlePeerCursorMove(userId, worldX, worldY) {
   const screenPos = worldToScreen(worldX, worldY);
   peer.el.style.left = `${screenPos.x}px`;
   peer.el.style.top = `${screenPos.y}px`;
+
+  if (peer.timer) {
+    clearTimeout(peer.timer);
+  }
+  peer.timer = setTimeout(() => {
+    removeCursor(userId);
+  }, CURSOR_INACTIVE_TIMEOUT_MS);
 }
 
 function updateAllPeerCursors() {
@@ -815,12 +727,24 @@ function updateAllPeerCursors() {
 
 function removeCursor(userId) {
   if (peerCursors[userId]) {
+    if (peerCursors[userId].timer) {
+      clearTimeout(peerCursors[userId].timer);
+    }
     if (peerCursors[userId].el) {
       peerCursors[userId].el.remove();
     }
     delete peerCursors[userId];
   }
 }
+
+window.addEventListener('beforeunload', () => {
+  sendEvent('cursor-move', { x: -9999, y: -9999 });
+  sendEvent('cursor-remove', { userId: clientId });
+});
+window.addEventListener('pagehide', () => {
+  sendEvent('cursor-move', { x: -9999, y: -9999 });
+  sendEvent('cursor-remove', { userId: clientId });
+});
 
 
 // --- UI Interaction Event Listeners ---
@@ -868,16 +792,7 @@ sizeButtons.forEach(btn => {
 // 3. Undo Stroke Action
 undoBtn.addEventListener('click', () => {
   if (isDrawing) return;
-  
-  if (isMockMode) {
-    if (localHistory.length > 0) {
-      localHistory.pop();
-      redrawAllStrokes(localHistory);
-      sendEvent('undo-stroke');
-      updateUndoButtonState();
-      resetMergeTimer();
-    }
-  } else {
+  if (socket) {
     socket.emit('undo-stroke');
   }
   vibrate(40);
@@ -890,19 +805,7 @@ clearBtn.addEventListener('click', () => {
 });
 
 confirmClearYes.addEventListener('click', () => {
-  if (mergeTimer) clearTimeout(mergeTimer);
-  
-  if (isMockMode) {
-    localHistory = [];
-    hasBgImage = false;
-    bgImageUrl = null;
-    bgImageObj = null;
-    worldCtx.fillStyle = '#ffffff';
-    worldCtx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-    renderViewport();
-    sendEvent('clear-canvas');
-    updateUndoButtonState();
-  } else {
+  if (socket) {
     socket.emit('clear-canvas');
   }
   clearModal.classList.add('hidden');

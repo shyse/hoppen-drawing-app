@@ -10,7 +10,11 @@ const io = socketIo(server, {
   cors: {
     origin: "*",
     methods: ["GET", "POST"]
-  }
+  },
+  // 高速な連続パケットを遅延なく即時処理するための設定
+  pingTimeout: 20000,
+  pingInterval: 10000,
+  maxHttpBufferSize: 1e8 // 100MB
 });
 
 const PORT = process.env.PORT || 3000;
@@ -24,10 +28,7 @@ if (!fs.existsSync(DATA_DIR)) {
 // Serve static files from public directory
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Serve saved room images from data directory (elder tablet downloads png natively)
-app.use('/data', express.static(DATA_DIR));
-
-// Memory cache for rooms: { [roomId]: { hasImage: boolean, imageUrl: string, diffStrokes: Array } }
+// Memory cache for rooms: { [roomId]: { strokes: Array, saveTimer: NodeJS.Timeout|null } }
 const roomCache = {};
 
 // Helper to get safe file path
@@ -36,89 +37,54 @@ function getSafeFileName(roomId, ext) {
   return `room_${safeRoomId}.${ext}`;
 }
 
-// Load room data (image state and diff strokes)
+// Load room strokes (Memory-first with Persistent JSON fallback)
 function getRoomData(roomId) {
-  if (roomCache[roomId]) {
-    return roomCache[roomId];
-  }
-
   const safeRoomId = roomId.replace(/[^a-zA-Z0-9_-]/g, '');
-  const imageFileName = getSafeFileName(safeRoomId, 'png');
-  const imagePath = path.join(DATA_DIR, imageFileName);
-  
-  const diffFileName = getSafeFileName(safeRoomId, 'json');
-  const diffPath = path.join(DATA_DIR, diffFileName);
+  if (roomCache[safeRoomId]) {
+    return roomCache[safeRoomId];
+  }
 
-  const hasImage = fs.existsSync(imagePath);
-  // Add query param timestamp to bypass browser caching when image updates
-  const imageUrl = hasImage ? `/data/${imageFileName}?t=${Date.now()}` : null;
+  const strokesFileName = getSafeFileName(safeRoomId, 'json');
+  const strokesPath = path.join(DATA_DIR, strokesFileName);
 
-  let diffStrokes = [];
-  if (fs.existsSync(diffPath)) {
+  let strokes = [];
+  if (fs.existsSync(strokesPath)) {
     try {
-      const data = fs.readFileSync(diffPath, 'utf8');
-      diffStrokes = JSON.parse(data);
+      const data = fs.readFileSync(strokesPath, 'utf8');
+      strokes = JSON.parse(data);
     } catch (err) {
-      console.error(`Failed to read diff data for room ${roomId}:`, err);
+      console.error(`Failed to read strokes data for room ${safeRoomId}:`, err);
     }
   }
 
-  roomCache[roomId] = {
-    hasImage,
-    imageUrl,
-    diffStrokes
-  };
-
-  return roomCache[roomId];
+  roomCache[safeRoomId] = { strokes, saveTimer: null };
+  return roomCache[safeRoomId];
 }
 
-// Save diff strokes JSON
-function saveRoomDiffStrokes(roomId, diffStrokes) {
-  const data = getRoomData(roomId);
-  data.diffStrokes = diffStrokes;
-  
-  const diffPath = path.join(DATA_DIR, getSafeFileName(roomId, 'json'));
-  try {
-    fs.writeFileSync(diffPath, JSON.stringify(diffStrokes, null, 2), 'utf8');
-  } catch (err) {
-    console.error(`Failed to save diff data for room ${roomId}:`, err);
+// Non-blocking Debounced File Persistence (ノンブロッキング・非同期保存)
+function scheduleSaveRoomStrokes(roomId) {
+  const safeRoomId = roomId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const roomData = getRoomData(safeRoomId);
+
+  if (roomData.saveTimer) {
+    clearTimeout(roomData.saveTimer);
   }
-}
 
-// Save Base64 Image to PNG file
-function saveRoomImage(roomId, base64Data) {
-  const data = getRoomData(roomId);
-  const imageFileName = getSafeFileName(roomId, 'png');
-  const imagePath = path.join(DATA_DIR, imageFileName);
-
-  try {
-    // Strip the data URL prefix to get raw base64 bytes
-    const base64Bytes = base64Data.replace(/^data:image\/png;base64,/, "");
-    fs.writeFileSync(imagePath, base64Bytes, 'base64');
-    
-    // Reset memory cache and clear the diff strokes JSON file
-    data.hasImage = true;
-    data.imageUrl = `/data/${imageFileName}?t=${Date.now()}`;
-    data.diffStrokes = [];
-
-    const diffPath = path.join(DATA_DIR, getSafeFileName(roomId, 'json'));
-    if (fs.existsSync(diffPath)) {
-      fs.unlinkSync(diffPath); // Delete diff JSON since it is merged
-    }
-    
-    console.log(`Canvas merged and saved as image for room: ${roomId}`);
-  } catch (err) {
-    console.error(`Failed to save canvas image for room ${roomId}:`, err);
-  }
+  // 150msの静止後、またはバックグラウンドで非同期書き込み（イベントループを絶対にブロックしない）
+  roomData.saveTimer = setTimeout(() => {
+    roomData.saveTimer = null;
+    const strokesPath = path.join(DATA_DIR, getSafeFileName(safeRoomId, 'json'));
+    fs.writeFile(strokesPath, JSON.stringify(roomData.strokes), 'utf8', (err) => {
+      if (err) console.error(`Failed to async save strokes for room ${safeRoomId}:`, err);
+    });
+  }, 150);
 }
 
 // WebSocket Connection Logic
 io.on('connection', (socket) => {
   let currentRoom = null;
 
-  console.log(`Client connected: ${socket.id}`);
-
-  // Join Room
+  // Join Room (非同期安全なjoin処理)
   socket.on('join-room', (roomId) => {
     if (!roomId) return;
     
@@ -131,49 +97,40 @@ io.on('connection', (socket) => {
 
     currentRoom = safeRoomId;
     socket.join(safeRoomId);
-    console.log(`Client ${socket.id} joined room: ${safeRoomId}`);
 
-    // Load and send hybrid state to the newly joined client
+    // Send complete stroke history from memory
     const roomData = getRoomData(safeRoomId);
     socket.emit('history', {
-      hasImage: roomData.hasImage,
-      imageUrl: roomData.imageUrl,
-      diffStrokes: roomData.diffStrokes
+      strokes: roomData.strokes
     });
   });
 
-  // Broadcast drawing steps (real-time, not saved to file)
+  // Broadcast real-time drawing step (即時中継)
   socket.on('draw-step', (data) => {
     if (!currentRoom) return;
     socket.to(currentRoom).emit('draw-step', data);
   });
 
-  // Save complete stroke (on pointer up)
+  // Save and broadcast completed stroke (即時ブロードキャスト + 非同期保存)
   socket.on('draw-stroke', (stroke) => {
-    if (!currentRoom) return;
+    if (!currentRoom) {
+      console.warn(`[Server] draw-stroke received but socket ${socket.id} has no currentRoom!`);
+      return;
+    }
 
     const roomData = getRoomData(currentRoom);
-    roomData.diffStrokes.push(stroke);
-    saveRoomDiffStrokes(currentRoom, roomData.diffStrokes);
+    
+    // 重複防止
+    if (!roomData.strokes.some(s => s.id === stroke.id)) {
+      roomData.strokes.push(stroke);
+      scheduleSaveRoomStrokes(currentRoom);
+    }
 
-    // Broadcast the completed stroke to everyone else
+    // 他のクライアントへ即時（遅延ゼロで）ブロードキャスト
     socket.to(currentRoom).emit('draw-stroke', stroke);
   });
 
-  // Merge entire Canvas to PNG image and reset diff list
-  socket.on('merge-canvas', (base64Image) => {
-    if (!currentRoom) return;
-    
-    saveRoomImage(currentRoom, base64Image);
-
-    // Notify all clients in the room to clear their local diff caches
-    const roomData = getRoomData(currentRoom);
-    io.in(currentRoom).emit('canvas-merged', {
-      imageUrl: roomData.imageUrl
-    });
-  });
-
-  // Broadcast cursor movement for other users' pen visual
+  // Cursor movements
   socket.on('cursor-move', (data) => {
     if (!currentRoom) return;
     socket.to(currentRoom).emit('cursor-move', {
@@ -182,46 +139,38 @@ io.on('connection', (socket) => {
     });
   });
 
-  // Clear Canvas (Both image and diff JSON)
+  socket.on('cursor-remove', (data) => {
+    if (!currentRoom) return;
+    socket.to(currentRoom).emit('cursor-remove', {
+      userId: socket.id
+    });
+  });
+
+  // Clear Canvas (All strokes)
   socket.on('clear-canvas', () => {
     if (!currentRoom) return;
 
-    // Reset memory cache
     const roomData = getRoomData(currentRoom);
-    roomData.hasImage = false;
-    roomData.imageUrl = null;
-    roomData.diffStrokes = [];
-
-    // Delete files
-    const imagePath = path.join(DATA_DIR, getSafeFileName(currentRoom, 'png'));
-    if (fs.existsSync(imagePath)) {
-      fs.unlinkSync(imagePath);
-    }
-    const diffPath = path.join(DATA_DIR, getSafeFileName(currentRoom, 'json'));
-    if (fs.existsSync(diffPath)) {
-      fs.unlinkSync(diffPath);
-    }
+    roomData.strokes = [];
+    scheduleSaveRoomStrokes(currentRoom);
 
     io.in(currentRoom).emit('clear-canvas');
     console.log(`Canvas completely cleared in room: ${currentRoom}`);
   });
 
-  // Undo Last Stroke (Only allows if there are diff strokes available)
+  // Undo Last Stroke
   socket.on('undo-stroke', () => {
     if (!currentRoom) return;
 
     const roomData = getRoomData(currentRoom);
-    if (roomData.diffStrokes.length > 0) {
-      roomData.diffStrokes.pop();
-      saveRoomDiffStrokes(currentRoom, roomData.diffStrokes);
+    if (roomData.strokes.length > 0) {
+      const removed = roomData.strokes.pop();
+      scheduleSaveRoomStrokes(currentRoom);
       
-      // Resend the full history (Image + remaining diffs) to redraw
-      io.in(currentRoom).emit('history', {
-        hasImage: roomData.hasImage,
-        imageUrl: roomData.imageUrl,
-        diffStrokes: roomData.diffStrokes
+      io.in(currentRoom).emit('undo-stroke', {
+        strokeId: removed.id,
+        strokes: roomData.strokes
       });
-      console.log(`Undo action performed in room: ${currentRoom}`);
     }
   });
 

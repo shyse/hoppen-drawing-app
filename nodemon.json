@@ -1,0 +1,5 @@
+{
+  "watch": ["server.js"],
+  "ignore": ["data/*", "public/*", "docs/*", "*.json", "test_*.js"],
+  "ext": "js"
+}

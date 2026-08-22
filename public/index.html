@@ -14,28 +14,15 @@
 </head>
 <body>
   <div id="app-container">
-    <!-- Top Menu: Large, easy-to-tap buttons for elders -->
+    <!-- Top Menu Bar: Slim, modern, highly accessible toolbar -->
     <header id="menu-bar">
       <!-- Colors Group -->
       <div class="menu-group color-palette">
-        <button class="color-btn active" data-color="#2d3436" style="background-color: #2d3436;" title="くろ">
-          <span class="color-label">くろ</span>
-        </button>
-        <button class="color-btn" data-color="#d63031" style="background-color: #d63031;" title="あか">
-          <span class="color-label">あか</span>
-        </button>
-        <button class="color-btn" data-color="#0984e3" style="background-color: #0984e3;" title="あお">
-          <span class="color-label">あお</span>
-        </button>
-        <button class="color-btn" data-color="#20bf6b" style="background-color: #20bf6b;" title="みどり">
-          <span class="color-label">みどり</span>
-        </button>
-        <button class="color-btn" data-color="#f7b731" style="background-color: #f7b731;" title="きいろ">
-          <span class="color-label">きいろ</span>
-        </button>
-        <button class="color-btn eraser-btn" data-eraser="true" title="けしごむ">
+        <button class="color-btn active" data-color="#2d3436" style="background-color: #2d3436;" title="くろ (黒)" aria-label="くろ"></button>
+        <button class="color-btn" data-color="#d63031" style="background-color: #d63031;" title="あか (赤)" aria-label="あか"></button>
+        <button class="color-btn" data-color="#0984e3" style="background-color: #0984e3;" title="あお (青)" aria-label="あお"></button>
+        <button class="color-btn eraser-btn" data-eraser="true" title="けしごむ (消しゴム)" aria-label="けしごむ">
           <span class="emoji">🧼</span>
-          <span class="color-label">けしごむ</span>
         </button>
       </div>
 
@@ -44,17 +31,14 @@
 
       <!-- Brush Sizes Group -->
       <div class="menu-group size-palette">
-        <button class="size-btn" data-size="4" title="ほそい">
+        <button class="size-btn" data-size="4" title="ほそい (細い)" aria-label="ほそい">
           <div class="dot size-thin"></div>
-          <span class="size-label">ほそい</span>
         </button>
-        <button class="size-btn active" data-size="12" title="ふつう">
+        <button class="size-btn active" data-size="12" title="ふつう (普通)" aria-label="ふつう">
           <div class="dot size-medium"></div>
-          <span class="size-label">ふつう</span>
         </button>
-        <button class="size-btn" data-size="28" title="ふとい">
+        <button class="size-btn" data-size="28" title="ふとい (太い)" aria-label="ふとい">
           <div class="dot size-thick"></div>
-          <span class="size-label">ふとい</span>
         </button>
       </div>
 
@@ -63,17 +47,17 @@
 
       <!-- Utility Actions Group -->
       <div class="menu-group action-palette">
-        <button id="undo-btn" class="action-btn" title="1つ戻る">
+        <button id="undo-btn" class="action-btn" title="1つ戻る (アンドゥ)" aria-label="もどる">
           <span class="emoji">↩️</span>
-          <span class="action-label">もどる</span>
+          <span class="btn-text">もどる</span>
         </button>
-        <button id="clear-btn" class="action-btn danger" title="ぜんぶ消す">
+        <button id="clear-btn" class="action-btn danger" title="ぜんぶ消す" aria-label="ぜんぶ消す">
           <span class="emoji">🗑️</span>
-          <span class="action-label">ぜんぶ消す</span>
+          <span class="btn-text">消す</span>
         </button>
-        <button id="share-btn" class="action-btn success" title="URLをコピーして家族に送る">
+        <button id="share-btn" class="action-btn success" title="URLをコピーして招待する" aria-label="かぞくをよぶ">
           <span class="emoji">🔗</span>
-          <span class="action-label">かぞくをよぶ</span>
+          <span class="btn-text">招待</span>
         </button>
       </div>
     </header>
