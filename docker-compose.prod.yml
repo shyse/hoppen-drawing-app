@@ -1,0 +1,12 @@
+services:
+  app:
+    build:
+      context: .
+      target: production
+    # 本番環境では、開発時のホットリロード用マウント（.:/app）は不要です。
+    # データ永続化用の data ディレクトリマウントのみ残します。
+    volumes:
+      - ./data:/app/data
+    environment:
+      - NODE_ENV=production
+      - PORT=3000

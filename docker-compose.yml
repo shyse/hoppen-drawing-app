@@ -1,8 +1,8 @@
-version: '3.8'
-
 services:
   app:
-    build: .
+    build:
+      context: .
+      target: development
     container_name: hoppen_app
     ports:
       - "3000:3000"
@@ -13,5 +13,4 @@ services:
     environment:
       - NODE_ENV=development
       - PORT=3000
-    command: npm run dev
     restart: always
