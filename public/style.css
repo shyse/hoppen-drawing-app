@@ -469,12 +469,12 @@ html, body {
 }
 
 /* Responsiveness adjustments for various devices & resolutions */
-@media (max-width: 580px) {
+@media (max-width: 768px) {
   #menu-bar {
     height: auto;
-    min-height: 68px;
-    padding: 6px 10px;
-    gap: 6px 14px;
+    min-height: 64px;
+    padding: 6px 12px;
+    gap: 8px 16px;
     flex-wrap: wrap;
     justify-content: center;
   }
@@ -483,24 +483,47 @@ html, body {
   }
   .color-palette {
     order: 1;
-    width: 100%;
-    justify-content: center;
     gap: 10px;
   }
+  .size-palette {
+    order: 2;
+    gap: 8px;
+  }
+  .action-palette {
+    order: 3;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 480px) {
+  #menu-bar {
+    min-height: 68px;
+    padding: 5px 8px;
+    gap: 6px 10px;
+    flex-wrap: wrap;
+    justify-content: space-around;
+  }
+  .menu-divider {
+    display: none;
+  }
+  .color-palette {
+    order: 1;
+    width: 100%;
+    justify-content: center;
+    gap: 12px;
+    padding-bottom: 2px;
+  }
   .color-btn {
-    width: 32px;
-    height: 32px;
-    border-width: 2px;
-  }
-  .color-btn.active {
-    box-shadow: 0 0 0 1.5px #ffffff, 0 0 0 3.5px var(--accent-color);
-  }
-  .eraser-btn {
     width: 34px;
     height: 34px;
+    border-width: 2px;
+  }
+  .eraser-btn {
+    width: 36px;
+    height: 36px;
   }
   .eraser-btn .emoji {
-    font-size: 16px;
+    font-size: 18px;
   }
   .size-palette {
     order: 2;
@@ -508,7 +531,7 @@ html, body {
   }
   .size-btn {
     width: 34px;
-    height: 30px;
+    height: 32px;
     border-radius: 8px;
   }
   .size-thick { width: 14px; height: 14px; }
@@ -520,13 +543,13 @@ html, body {
     gap: 6px;
   }
   .action-btn {
-    height: 30px;
+    height: 32px;
     padding: 0 8px;
     border-radius: 8px;
-    gap: 3px;
+    gap: 4px;
   }
   .action-btn .emoji {
-    font-size: 13px;
+    font-size: 14px;
   }
   .btn-text {
     font-size: 11px;

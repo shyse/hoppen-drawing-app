@@ -164,6 +164,11 @@ function initCommunication() {
       scheduleRender();
     });
 
+    // 相手端末でのストローク破棄通知（ピンチ開始時等にリアルタイム線を即時消去）
+    socket.on('cancel-stroke', () => {
+      redrawAllStrokes(localHistory);
+    });
+
     // ストローク確定通知（配列に追加するのみで、画面の再描画・クリアはしない）
     socket.on('draw-stroke', (stroke) => {
       if (!localHistory.some(s => s.id === stroke.id)) {
@@ -424,16 +429,35 @@ function cancelDrawingStroke() {
   drawingPointerId = null;
   currentStrokePoints = [];
   redrawAllStrokes(localHistory);
+  sendEvent('cancel-stroke');
 }
 
 function startDrawing(e) {
-  // 前のストロークがまだ開いていれば、直ちに確定保存（高速連続描画での上書き消失を完全防止）
+  const screenPos = getPointerScreenPos(e);
+  activePointers.set(e.pointerId, { x: screenPos.x, y: screenPos.y });
+
+  // 2本以上の指が検出された場合はピンチ/パンジェスチャーへ移行（進行中ストロークは保存せず即座に完全破棄）
+  if (activePointers.size >= 2) {
+    if (isDrawing) {
+      cancelDrawingStroke();
+    }
+    if (activePointers.size === 2) {
+      isTouchPinching = true;
+      const pts = Array.from(activePointers.values());
+      touchPinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      touchPinchStartScale = scale;
+      touchPinchCenter = {
+        x: (pts[0].x + pts[1].x) / 2,
+        y: (pts[0].y + pts[1].y) / 2
+      };
+    }
+    return;
+  }
+
+  // 単一ポインタの場合のみ、直前の未確定ストロークがあれば確定保存
   if (isDrawing) {
     stopDrawing();
   }
-
-  const screenPos = getPointerScreenPos(e);
-  activePointers.set(e.pointerId, { x: screenPos.x, y: screenPos.y });
 
   // Spaceキー押下中または中ボタン押下時はマウスパン開始
   if (isSpacePressed || (e.pointerType === 'mouse' && e.button === 1)) {
@@ -446,25 +470,6 @@ function startDrawing(e) {
 
   // マウスの右クリック等の場合は無視
   if (e.pointerType === 'mouse' && e.button !== 0) {
-    return;
-  }
-
-  // 2本以上の指が検出された場合はピンチ/パンジェスチャーへ移行
-  if (activePointers.size === 2) {
-    cancelDrawingStroke();
-    isTouchPinching = true;
-    const pts = Array.from(activePointers.values());
-    touchPinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-    touchPinchStartScale = scale;
-    touchPinchCenter = {
-      x: (pts[0].x + pts[1].x) / 2,
-      y: (pts[0].y + pts[1].y) / 2
-    };
-    return;
-  }
-
-  if (activePointers.size > 2) {
-    cancelDrawingStroke();
     return;
   }
 
@@ -484,17 +489,6 @@ function startDrawing(e) {
   currentStrokePoints = [{ x: lastWorldX, y: lastWorldY }];
   drawSegmentToWorld(lastWorldX, lastWorldY, lastWorldX, lastWorldY, currentColor, currentSize, isEraserMode);
   scheduleRender();
-
-  // 開始点（点・タップ）も即座にリアルタイム送信して相手画面に即時表示
-  sendEvent('draw-step', {
-    x0: lastWorldX,
-    y0: lastWorldY,
-    x1: lastWorldX,
-    y1: lastWorldY,
-    color: currentColor,
-    size: currentSize,
-    isEraser: isEraserMode
-  });
 }
 
 function draw(e) {

@@ -111,6 +111,12 @@ io.on('connection', (socket) => {
     socket.to(currentRoom).emit('draw-step', data);
   });
 
+  // Broadcast stroke cancellation (ピンチ操作等でのストローク破棄を他端末へ即時同期)
+  socket.on('cancel-stroke', () => {
+    if (!currentRoom) return;
+    socket.to(currentRoom).emit('cancel-stroke');
+  });
+
   // Save and broadcast completed stroke (即時ブロードキャスト + 非同期保存)
   socket.on('draw-stroke', (stroke) => {
     if (!currentRoom) {
