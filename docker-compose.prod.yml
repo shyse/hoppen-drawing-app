@@ -9,4 +9,3 @@ services:
       - ./data:/app/data
     environment:
       - NODE_ENV=production
-      - PORT=3000
