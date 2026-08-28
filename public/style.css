@@ -322,6 +322,23 @@ html, body {
   100% { opacity: 1; }
 }
 
+/* Eraser Cursor Preview (Dashed Circle) */
+.eraser-cursor-preview {
+  position: absolute;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(80, 90, 100, 0.55);
+  background-color: rgba(200, 214, 229, 0.12);
+  box-shadow: 0 0 1px rgba(255, 255, 255, 0.6);
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  z-index: 9;
+  display: block;
+}
+
+.eraser-cursor-preview.hidden {
+  display: none !important;
+}
+
 /* Remote Peer Cursors */
 .peer-cursor {
   position: absolute;

@@ -11,6 +11,7 @@ const roomStatusIndicator = document.getElementById('room-status-indicator');
 const toastNotification = document.getElementById('toast-notification');
 const peerCursorsContainer = document.getElementById('peer-cursors');
 const handToolBtn = document.getElementById('hand-tool-btn');
+const eraserCursorPreview = document.getElementById('eraser-cursor-preview');
 
 // Zoom & Pan DOM Elements
 const zoomInBtn = document.getElementById('zoom-in-btn');
@@ -57,6 +58,47 @@ let lastWorldX = 0;
 let lastWorldY = 0;
 let currentStrokePoints = [];
 
+// 消しゴム時は太さを3倍にする
+function getEffectiveBrushSize() {
+  return isEraserMode ? currentSize * 3 : currentSize;
+}
+
+// 消しゴムプレビュー（目立たない点線円）状態管理
+let lastPointerScreenX = null;
+let lastPointerScreenY = null;
+let isPointerOverCanvas = false;
+
+function updateEraserPreview(screenX, screenY) {
+  if (!eraserCursorPreview) return;
+
+  if (screenX !== undefined && screenY !== undefined) {
+    lastPointerScreenX = screenX;
+    lastPointerScreenY = screenY;
+    isPointerOverCanvas = true;
+  }
+
+  if (!isEraserMode || !isPointerOverCanvas || lastPointerScreenX === null || lastPointerScreenY === null) {
+    eraserCursorPreview.classList.add('hidden');
+    return;
+  }
+
+  const effectiveSize = getEffectiveBrushSize();
+  const screenDiameter = Math.max(effectiveSize * scale, 4);
+
+  eraserCursorPreview.style.width = `${screenDiameter}px`;
+  eraserCursorPreview.style.height = `${screenDiameter}px`;
+  eraserCursorPreview.style.left = `${lastPointerScreenX}px`;
+  eraserCursorPreview.style.top = `${lastPointerScreenY}px`;
+  eraserCursorPreview.classList.remove('hidden');
+}
+
+function hideEraserPreview() {
+  isPointerOverCanvas = false;
+  if (eraserCursorPreview) {
+    eraserCursorPreview.classList.add('hidden');
+  }
+}
+
 function updateCanvasCursor() {
   if (isMousePanning) {
     canvas.style.cursor = 'grabbing';
@@ -65,6 +107,7 @@ function updateCanvasCursor() {
   } else {
     canvas.style.cursor = 'crosshair';
   }
+  updateEraserPreview();
 }
 
 // Persistent Vector Strokes (完全追記型・線の消失ゼロ)
@@ -261,6 +304,7 @@ function setZoom(newScale, centerScreenX, centerScreenY) {
   updateZoomBadge();
   renderViewport();
   updateAllPeerCursors();
+  updateEraserPreview();
 }
 
 function fitCanvasToScreen() {
@@ -279,6 +323,7 @@ function fitCanvasToScreen() {
   updateZoomBadge();
   renderViewport();
   updateAllPeerCursors();
+  updateEraserPreview();
 }
 
 function resetZoom100() {
@@ -289,6 +334,7 @@ function resetZoom100() {
   updateZoomBadge();
   renderViewport();
   updateAllPeerCursors();
+  updateEraserPreview();
 }
 
 // --- Canvas Setup & Viewport Rendering ---
@@ -448,11 +494,14 @@ function startDrawing(e) {
   const screenPos = getPointerScreenPos(e);
   activePointers.set(e.pointerId, { x: screenPos.x, y: screenPos.y });
 
+  updateEraserPreview(screenPos.x, screenPos.y);
+
   // 2本以上の指が検出された場合はピンチ/パンジェスチャーへ移行（進行中ストロークは保存せず即座に完全破棄）
   if (activePointers.size >= 2) {
     if (isDrawing) {
       cancelDrawingStroke();
     }
+    isMousePanning = false;
     if (activePointers.size === 2) {
       isTouchPinching = true;
       const pts = Array.from(activePointers.values());
@@ -507,8 +556,9 @@ function startDrawing(e) {
     } catch (err) {}
   }
   
+  const effectiveSize = getEffectiveBrushSize();
   currentStrokePoints = [{ x: lastWorldX, y: lastWorldY }];
-  drawSegmentToWorld(lastWorldX, lastWorldY, lastWorldX, lastWorldY, currentColor, currentSize, isEraserMode);
+  drawSegmentToWorld(lastWorldX, lastWorldY, lastWorldX, lastWorldY, currentColor, effectiveSize, isEraserMode);
   scheduleRender();
 }
 
@@ -517,6 +567,8 @@ function draw(e) {
   if (activePointers.has(e.pointerId)) {
     activePointers.set(e.pointerId, { x: screenPos.x, y: screenPos.y });
   }
+
+  updateEraserPreview(screenPos.x, screenPos.y);
 
   // マウスパン処理
   if (isMousePanning) {
@@ -528,6 +580,7 @@ function draw(e) {
     lastMouseScreenY = screenPos.y;
     scheduleRender();
     updateAllPeerCursors();
+    updateEraserPreview();
     return;
   }
 
@@ -557,6 +610,7 @@ function draw(e) {
       updateZoomBadge();
       scheduleRender();
       updateAllPeerCursors();
+      updateEraserPreview();
     }
     return;
   }
@@ -579,7 +633,8 @@ function draw(e) {
   const dist = Math.hypot(wx - lastWorldX, wy - lastWorldY);
   if (dist < 1) return;
 
-  drawSegmentToWorld(lastWorldX, lastWorldY, wx, wy, currentColor, currentSize, isEraserMode);
+  const effectiveSize = getEffectiveBrushSize();
+  drawSegmentToWorld(lastWorldX, lastWorldY, wx, wy, currentColor, effectiveSize, isEraserMode);
   scheduleRender();
   
   sendEvent('draw-step', {
@@ -588,7 +643,7 @@ function draw(e) {
     x1: wx,
     y1: wy,
     color: currentColor,
-    size: currentSize,
+    size: effectiveSize,
     isEraser: isEraserMode
   });
   
@@ -617,17 +672,22 @@ function stopDrawing(e) {
     touchPinchStartDist = 0;
   }
 
+  if (activePointers.size === 0 && e && e.pointerType === 'touch') {
+    hideEraserPreview();
+  }
+
   if (!isDrawing) return;
 
   isDrawing = false;
   drawingPointerId = null;
   
   if (currentStrokePoints.length > 0) {
+    const effectiveSize = getEffectiveBrushSize();
     const newStroke = {
       id: generateId(),
       points: [...currentStrokePoints],
       color: currentColor,
-      size: currentSize,
+      size: effectiveSize,
       isEraser: isEraserMode
     };
     
@@ -676,6 +736,7 @@ canvas.addEventListener('wheel', (e) => {
     panY -= dy;
     scheduleRender();
     updateAllPeerCursors();
+    updateEraserPreview();
   }
 }, { passive: false });
 
@@ -715,6 +776,7 @@ canvas.addEventListener('pointerleave', (e) => {
   if (e.pointerType === 'mouse') {
     stopDrawing(e);
     sendEvent('cursor-move', { x: -9999, y: -9999 });
+    hideEraserPreview();
   }
 });
 
@@ -852,6 +914,7 @@ sizeButtons.forEach(btn => {
     sizeButtons.forEach(b => b.classList.remove('active'));
     currentSize = parseInt(btn.getAttribute('data-size'));
     btn.classList.add('active');
+    updateEraserPreview();
     vibrate(20);
   });
 });
