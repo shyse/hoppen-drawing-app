@@ -570,23 +570,10 @@ function draw(e) {
 
   updateEraserPreview(screenPos.x, screenPos.y);
 
-  // マウスパン処理
-  if (isMousePanning) {
-    const dx = screenPos.x - lastMouseScreenX;
-    const dy = screenPos.y - lastMouseScreenY;
-    panX += dx;
-    panY += dy;
-    lastMouseScreenX = screenPos.x;
-    lastMouseScreenY = screenPos.y;
-    scheduleRender();
-    updateAllPeerCursors();
-    updateEraserPreview();
-    return;
-  }
-
-  // 2本指タッチのピンチズーム & パン処理
+  // 1. 2本指タッチのピンチズーム & パン処理（最優先で実行）
   if (activePointers.size === 2) {
     if (isDrawing) cancelDrawingStroke();
+    if (isMousePanning) isMousePanning = false;
 
     const pts = Array.from(activePointers.values());
     const currentDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -617,6 +604,21 @@ function draw(e) {
 
   if (activePointers.size > 2) {
     if (isDrawing) cancelDrawingStroke();
+    if (isMousePanning) isMousePanning = false;
+    return;
+  }
+
+  // 2. マウスパン または ハンドツールでの単一ポインタパン処理
+  if (isMousePanning) {
+    const dx = screenPos.x - lastMouseScreenX;
+    const dy = screenPos.y - lastMouseScreenY;
+    panX += dx;
+    panY += dy;
+    lastMouseScreenX = screenPos.x;
+    lastMouseScreenY = screenPos.y;
+    scheduleRender();
+    updateAllPeerCursors();
+    updateEraserPreview();
     return;
   }
 
@@ -662,14 +664,21 @@ function stopDrawing(e) {
     }
   }
 
-  if (isMousePanning) {
-    isMousePanning = false;
-    updateCanvasCursor();
-  }
-
   if (activePointers.size < 2) {
     isTouchPinching = false;
     touchPinchStartDist = 0;
+    // 2本指から1本指に戻った際、ハンドモード中ならその指でパンを継続
+    if (activePointers.size === 1 && (currentTool === 'hand' || isSpacePressed)) {
+      const remainingPt = activePointers.values().next().value;
+      if (remainingPt) {
+        isMousePanning = true;
+        lastMouseScreenX = remainingPt.x;
+        lastMouseScreenY = remainingPt.y;
+      }
+    } else if (activePointers.size === 0) {
+      isMousePanning = false;
+      updateCanvasCursor();
+    }
   }
 
   if (activePointers.size === 0 && e && e.pointerType === 'touch') {
