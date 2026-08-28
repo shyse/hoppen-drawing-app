@@ -816,7 +816,6 @@ function handlePeerCursorMove(userId, worldX, worldY) {
     cursorEl.className = 'peer-cursor';
     cursorEl.innerHTML = `
       <span class="peer-cursor-pointer">✏️</span>
-      <span class="peer-cursor-label">かぞく</span>
     `;
     peerCursorsContainer.appendChild(cursorEl);
     peer = { el: cursorEl, wx: worldX, wy: worldY, timer: null };
