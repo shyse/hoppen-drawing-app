@@ -1,0 +1,34 @@
+# Version control & CI
+.git
+.gitignore
+.github
+
+# Dependencies (コンテナ内で npm ci によりクリーンに構築するため除外)
+node_modules
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Runtime data & logs
+data
+logs
+*.log
+npm-debug.log*
+
+# Documentation & dev tooling
+docs
+plans
+README.md
+.devcontainer
+docker-compose*.yml
+Dockerfile
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea
+.vscode
+*.swp
+*.swo

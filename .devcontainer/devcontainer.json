@@ -1,6 +1,6 @@
 {
   "name": "Hoppen Dev Container",
-  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-20-bullseye",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:24-bookworm",
   
   // Install Docker-in-Docker to allow running docker-compose inside Codespaces
   "features": {

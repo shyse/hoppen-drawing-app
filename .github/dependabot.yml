@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # Dockerfile のベースイメージ更新を週次で自動検知し PR を作成
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  # package.json / package-lock.json の依存パッケージ更新を週次で自動検知
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
