@@ -1,6 +1,6 @@
 # --- Base stage ---
 # Node.js 20 は EOL 済みのため、サポート中の LTS (Node.js 24 Alpine) を使用
-FROM node:24-alpine AS base
+FROM node:26-alpine AS base
 WORKDIR /app
 COPY package.json package-lock.json ./
 
@@ -17,7 +17,7 @@ FROM base AS production-builder
 RUN npm ci --omit=dev && npm cache clean --force
 
 # --- Production Runner stage ---
-FROM node:24-alpine AS production
+FROM node:26-alpine AS production
 WORKDIR /app
 ENV NODE_ENV=production
 
